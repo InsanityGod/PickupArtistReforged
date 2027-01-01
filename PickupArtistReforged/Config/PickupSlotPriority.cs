@@ -17,18 +17,18 @@ public enum PickupSlotPriority
     ActiveHotbarSlotIfEmpty,
 
     /// <summary>
-    /// Backpack slot with existing stack closest to being full
+    /// Backpack or other player storage slot with existing stack closest to being full
     /// </summary>
     BackpackSlotClosestToBeingFilled,
 
     /// <summary>
-    /// The best suited slot, this for instance can make stones prefer going into mining backpack slots.
+    /// The best suited slot across all player storage inventories. This for instance can make stones prefer going into mining backpack slots.
     /// (it uses the base game slot weight system, that other mods may also effect)
     /// </summary>
     BestSuitedSlot,
 
     /// <summary>
-    /// First empty backpack slot
+    /// First empty backpack or other player storage slot
     /// </summary>
     EmptyBackpackSlot,
 

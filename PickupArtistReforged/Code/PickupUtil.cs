@@ -22,7 +22,6 @@ public static class PickupUtil
         ToolTag ??= player.Entity.Api.CollectibleTagRegistry.CreateTagSet("tool");
 
         var hotbar = player.InventoryManager.GetHotbarInventory();
-        var backpack = player.InventoryManager.GetOwnInventory("backpack");
         var dummySlot = new DummySlot(target);
         ItemSlot? bestSlot;
 
@@ -31,7 +30,7 @@ public static class PickupUtil
             switch (pickupPriority)
             {
                 case PickupSlotPriority.HotbarSlotClosestToBeingFilled:
-                    bestSlot = GetClosestToFullItemSlot(hotbar, target);
+                    bestSlot = GetClosestToFullItemSlot(hotbar, dummySlot);
                     if (bestSlot is not null) return bestSlot;
                     break;
 
@@ -40,17 +39,17 @@ public static class PickupUtil
                     break;
 
                 case PickupSlotPriority.BackpackSlotClosestToBeingFilled:
-                    bestSlot = GetClosestToFullItemSlot(backpack, target);
+                    bestSlot = GetClosestToFullItemSlot(GetStorageSlots(player, true), dummySlot);
                     if (bestSlot is not null) return bestSlot;
                     break;
 
                 case PickupSlotPriority.BestSuitedSlot:
-                    var bestWeightedSlot = backpack.GetBestSuitedSlot(dummySlot);
-                    if (bestWeightedSlot?.slot is not null) return bestWeightedSlot.slot;
+                    bestSlot = GetBestStorageSlot(player, dummySlot);
+                    if (bestSlot is not null) return bestSlot;
                     break;
 
                 case PickupSlotPriority.EmptyBackpackSlot:
-                    bestSlot = GetFirstEmptySlot(backpack, dummySlot);
+                    bestSlot = GetFirstEmptySlot(GetStorageSlots(player, true), dummySlot);
                     if (bestSlot is not null) return bestSlot;
                     break;
 
@@ -71,7 +70,6 @@ public static class PickupUtil
         return activeSlot;
     }
 
-    //TODO test
     public static ItemSlot GetBestSlotForDropoff(ItemSlot activeSlot, IPlayer player, ItemStack? target)
     {
         if (target is null) return activeSlot;
@@ -83,7 +81,6 @@ public static class PickupUtil
         }
         
         var hotbar = player.InventoryManager.GetHotbarInventory();
-        var backpack = player.InventoryManager.GetOwnInventory("backpack");
         ItemSlot? bestSlot;
 
         foreach(var pickupPriority in config.DropoffPriorities)
@@ -98,7 +95,7 @@ public static class PickupUtil
                     break;
 
                 case DropoffSlotPriority.BackpackslotClosestToEmpty:
-                    bestSlot = GetSlotWithLeastItems(backpack, target);
+                    bestSlot = GetSlotWithLeastItems(GetStorageSlots(player, false), target);
                     if (bestSlot is not null) return bestSlot;
                     break;
 
@@ -143,11 +140,49 @@ public static class PickupUtil
         return stack.StackSize <= 0;
     }
 
+    // Keep hotbar priorities independent. InventoriesOrdered also includes open
+    // containers and special-purpose inventories such as the creative catalogue.
+    private static IEnumerable<InventoryBasePlayer> GetPlayerStorage(IPlayer player, bool forPickup)
+    {
+        foreach (var inventory in player.InventoryManager.InventoriesOrdered)
+        {
+            if (inventory is not InventoryBasePlayer storage) continue;
+            if (storage.ClassName is GlobalConstants.hotBarInvClassName or GlobalConstants.creativeInvClassName
+                or GlobalConstants.characterInvClassName or GlobalConstants.craftingInvClassName
+                or GlobalConstants.mousecursorInvClassName or GlobalConstants.groundInvClassName) continue;
+            if (!storage.HasOpened(player) || !storage.CanPlayerAccess(player, player.Entity.Pos)) continue;
+            if (forPickup ? storage.PutLocked : storage.TakeLocked) continue;
+
+            yield return storage;
+        }
+    }
+
+    private static IEnumerable<ItemSlot> GetStorageSlots(IPlayer player, bool forPickup)
+    {
+        foreach (var inventory in GetPlayerStorage(player, forPickup))
+        {
+            foreach (var slot in inventory) yield return slot;
+        }
+    }
+
+    private static ItemSlot? GetBestStorageSlot(IPlayer player, DummySlot source)
+    {
+        WeightedSlot? best = null;
+        foreach (var inventory in GetPlayerStorage(player, true))
+        {
+            var candidate = inventory.GetBestSuitedSlot(source);
+            if (candidate?.slot is null || !candidate.slot.CanTakeFrom(source)) continue;
+            // Keep the first candidate on ties, just like the other priorities.
+            if (best is null || candidate.weight > best.weight) best = candidate;
+        }
+        return best?.slot;
+    }
+
     private static ItemSlot? GetFirstEmptySlot(IEnumerable<ItemSlot> slots, DummySlot target)
     {
         foreach (var slot in slots)
         {
-            if (slot is { Empty: true } && slot.CanHold(target)) return slot;
+            if (slot is { Empty: true } && slot.CanHold(target) && slot.CanTakeFrom(target)) return slot;
         }
 
         return null;
@@ -159,7 +194,7 @@ public static class PickupUtil
         int lowestStackCount = int.MaxValue;
         foreach (var slot in slots)
         {
-            if (slot is null || slot.Empty || !target.Collectible.Equals(slot.Itemstack, target, GlobalConstants.IgnoredStackAttributes)) continue;
+            if (slot is null || slot.Empty || !slot.CanTake() || !target.Collectible.Equals(slot.Itemstack, target, GlobalConstants.IgnoredStackAttributes)) continue;
 
             if (slot.StackSize < lowestStackCount)
             {
@@ -171,8 +206,9 @@ public static class PickupUtil
         return bestSlot;
     }
 
-    private static ItemSlot? GetClosestToFullItemSlot(IEnumerable<ItemSlot> slots, ItemStack target)
+    private static ItemSlot? GetClosestToFullItemSlot(IEnumerable<ItemSlot> slots, DummySlot source)
     {
+        var target = source.Itemstack!;
         ItemSlot? bestSlot = null;
         int lowestMissingForFullSlot = int.MaxValue;
         foreach (var slot in slots)
@@ -180,7 +216,7 @@ public static class PickupUtil
             if (slot is not { Empty: false } || !target.Collectible.Equals(slot.Itemstack, target, GlobalConstants.IgnoredStackAttributes)) continue;
 
             var missingForFullSlot = MissingForFullSlot(slot, target);
-            if (missingForFullSlot > 0 && missingForFullSlot < lowestMissingForFullSlot)
+            if (missingForFullSlot > 0 && missingForFullSlot < lowestMissingForFullSlot && slot.CanTakeFrom(source))
             {
                 lowestMissingForFullSlot = missingForFullSlot;
                 bestSlot = slot;

@@ -12,7 +12,7 @@ public enum DropoffSlotPriority
     ActiveHotbarSlotIfMatching,
 
     /// <summary>
-    /// Backpack slot with existing stack that is closest to being emptied
+    /// Backpack or other player storage slot with existing stack that is closest to being emptied
     /// </summary>
     BackpackslotClosestToEmpty,
     
